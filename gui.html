@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM watermark checker</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9f9f9, #0b0b0b); --surface: light-dark(#fff, #191919);
+  --ink: light-dark(#191919, #efefef); --ink2: light-dark(#666, #9c9c9c);
+  --grid: light-dark(#e7e7e7, #303030); --axis: light-dark(#c2c2c2, #474747);
+  --blue: light-dark(#257de0, #338ced);
+  --p1: light-dark(#e3effd, #1d3047); --p2: light-dark(#b6d5f8, #1f4c7e); --p3: light-dark(#84b9f3, #1b64be);
+  --z0: light-dark(#efefef, #383838);
+  --n1: light-dark(#fce8e8, #412526); --n2: light-dark(#f8c5c5, #6d3233); --n3: light-dark(#f29d9d, #9c3c3d);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1000px; margin: 0 auto; padding: 28px 20px 60px; }
+h1 { font-size: 22px; margin: 0; } h2 { font-size: 16px; margin: 0 0 4px; }
+p { margin: 4px 0; } .quiet { color: var(--ink2); }
+section { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; padding: 18px 20px; margin-top: 16px; }
+textarea { width: 100%; height: 170px; resize: vertical; font: inherit; padding: 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--page); color: inherit; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+button, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 12px; max-width: 100%; }
+button { cursor: pointer; } button.main { background: #2370cd; border-color: #2370cd; color: #fff; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+progress { width: 180px; accent-color: var(--blue); }
+#verdict h2 { font-size: 20px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--ink2); margin: 10px 0; align-items: center; }
+.legend i { display: inline-block; width: 18px; height: 14px; border-radius: 3px; margin-right: 2px; vertical-align: -2px; }
+#words { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.95; max-height: 460px; overflow-y: auto; padding: 4px 6px; }
+#words span { border-radius: 3px; padding: 2px 1px; }
+#words .none { color: var(--ink2); }
+.p1 { background: var(--p1); } .p2 { background: var(--p2); } .p3 { background: var(--p3); } .z0 { background: var(--z0); }
+.n1 { background: var(--n1); } .n2 { background: var(--n2); } .n3 { background: var(--n3); }
+#words span.on { outline: 2px solid var(--ink); }
+#chart { width: 100%; height: 250px; display: block; margin-top: 8px; touch-action: pan-y; }
+#chart text { font-size: 12px; fill: var(--ink2); }
+#tip { position: fixed; z-index: 9; pointer-events: none; max-width: 330px; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 9px 12px; font-size: 13px; box-shadow: 0 4px 16px #0003; }
+#tip b { font-size: 14px; } #tip div { overflow-wrap: anywhere; }
+#wt { margin-top: 12px; } summary { cursor: pointer; }
+.scroll { max-height: 380px; overflow: auto; margin-top: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { position: sticky; top: 0; background: var(--surface); } .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#view.loading { opacity: .5; }
+@media (forced-colors: active) { #words span, .legend i { forced-color-adjust: none; color: #000; } }
+</style>
+<main>
+  <h1>LLM watermark checker</h1>
+  <p class="quiet">Your text stays on this computer.</p>
+  <section>
+    <textarea id="text" aria-label="Text to check" placeholder="Paste text here"></textarea>
+    <div class="row">
+      <button class="main" id="go">Check</button>
+      <button id="open">Open file</button><input type="file" id="file" hidden>
+      <select id="sample" aria-label="Load an example">
+        <option value="">Load an example</option>
+        <option value="gumbel.txt">Watermarked with a public key</option>
+        <option value="chatbot.txt">Chatbot with a secret key</option>
+        <option value="austen.txt">Jane Austen, no watermark</option>
+      </select>
+      <span id="status" role="status" class="quiet"></span><progress id="bar" hidden></progress>
+    </div>
+  </section>
+  <div id="out" hidden>
+    <section id="verdict"><h2 id="headline"></h2><div id="notes"></div></section>
+    <section id="view">
+      <div class="row" style="margin:0 0 12px"><label for="pick">Showing</label><select id="pick"></select></div>
+      <h2>Word by word</h2>
+      <p class="quiet" id="how"></p>
+      <div class="legend" id="legend"></div>
+      <div id="words" tabindex="0" role="group" aria-label="The text, colored by evidence. Use the left and right arrow keys to read each word's score."></div>
+      <h2 style="margin-top:22px">Evidence so far</h2>
+      <p class="quiet">How unlikely the text up to each word would be without this watermark, allowing for every check that was run. Higher is stronger. Only the end of the line counts.</p>
+      <svg id="chart" role="img" aria-label="Evidence for the watermark as the text goes on. The word table has the same numbers."></svg>
+      <details id="wt"><summary>Word table</summary><div class="scroll"><table><thead><tr><th>#<th>Word<th>Leaning<th>Chance of a fluke so far</thead><tbody></tbody></table></div></details>
+    </section>
+    <section><details id="all"><summary></summary><div class="scroll"><table><thead><tr><th>Watermark<th>Model family<th>Made on<th>Tokens<th>Chance of a fluke</thead><tbody></tbody></table></div></details></section>
+  </div>
+  <div id="tip" hidden></div>
+</main>
+<script>
+const $ = id => document.getElementById(id), SVG = "http://www.w3.org/2000/svg";
+let checked = "", results = [], bar = 0.001, data = null, spans = [], active = -1, plot = null, run = 0, asked = 0;
+
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const svg = (tag, attrs, text) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+const plural = (n, word) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+const power = n => "10" + String(n).replace(/\d/g, d => SUP[d]);
+const corrected = p => Math.min(1, p * results.length);
+const strength = p => Math.min(300, Math.max(0, -Math.log10(Math.max(corrected(p), 1e-300))));
+function odds(p) {
+  const c = corrected(p), s = strength(p);
+  if (c > 0.5) return "no evidence";
+  return s >= 300 ? `under 1 in ${power(300)}` : s < 6 ? `1 in ${Math.round(1 / c).toLocaleString("en-US")}` : `1 in ${power(Math.round(s))}`;
+}
+const made = r => r.scheme === "gumbel" ? "CPU or GPU" : r.device === "cuda" ? "GPU" : "CPU";
+const bin = z => z == null ? "none" : Math.abs(z) < .25 ? "z0" : (z > 0 ? "p" : "n") + (Math.abs(z) < 1 ? 1 : Math.abs(z) < 2 ? 2 : 3);
+const leaning = z => z == null ? "Not counted" : Math.abs(z) < .25 ? "Neutral" :
+  (Math.abs(z) < 1 ? "Slightly " : Math.abs(z) < 2 ? "" : "Strongly ") + (z > 0 ? "toward" : "away");
+const nice = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+const LEGEND = [["n3", "Strongly away"], ["n2", "Away"], ["n1", "Slightly away"], ["z0", "Neutral"],
+                ["p1", "Slightly toward"], ["p2", "Toward"], ["p3", "Strongly toward the watermark"]];
+for (const [c, t] of LEGEND) { const s = el("span"); s.append(el("i", null, c), " " + t); $("legend").append(s); }
+$("legend").append(el("span", "Gray text: not counted"));
+
+const HOW = {
+  greenlist: "The key marks part of the vocabulary “green” before each word, and a watermarked model prefers green words.",
+  synthid: "The key gives every possible next word a score, and a watermarked model prefers high ones.",
+  gumbel: "The key gives every possible next word a random number, and a watermarked model picks words whose number is high.",
+};
+
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok) throw Error((await r.json()).error || "Request failed.");
+  return r;
+}
+
+async function start() {
+  const text = $("text").value;
+  if (!text.trim()) { $("status").textContent = "Paste some text first."; return; }
+  const me = ++run;
+  asked++;
+  $("go").disabled = true; $("out").hidden = true; hideTip();
+  $("status").textContent = "Loading"; $("bar").hidden = false; $("bar").removeAttribute("value");
+  let hiddenMarks = [], final = null;
+  try {
+    const reader = (await post("/check", {text})).body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      const lines = (rest + value).split("\n");
+      rest = lines.pop();
+      for (const line of lines) {
+        const m = JSON.parse(line);
+        if (m.error) throw Error(m.error);
+        if (m.hidden) hiddenMarks = m.hidden;
+        if (m.checking) { $("status").textContent = `Checking ${m.checking}`; $("bar").max = m.of; $("bar").value = m.step; }
+        if (m.results) final = m;
+      }
+    }
+    if (!final) throw Error("The check stopped early. Is the program still running?");
+    if (me !== run) return;
+    checked = text; results = final.results; bar = final.bar;
+    $("status").textContent = "";
+    verdict(final, hiddenMarks);
+    $("out").hidden = false;
+    $("view").hidden = !results.length;
+    if (results.length) await show(0);
+  } catch (e) {
+    $("status").textContent = e instanceof TypeError ? "Can't reach the program. Is it still running?" : e.message;
+  } finally {
+    $("go").disabled = false; $("bar").hidden = true;
+  }
+}
+
+function verdict(final, hiddenMarks) {
+  const hits = results.filter(r => r.found), bad = hiddenMarks.filter(m => m[0] === "found"), notes = $("notes");
+  $("headline").textContent = hits.length ? "● Watermark found" : bad.length ? "● Hidden marking found" : "○ Nothing found";
+  notes.replaceChildren();
+  if (hits.length) notes.append(el("p", `${hits[0].mark}, ${hits[0].model} family. Chance of a fluke: ${odds(hits[0].p)}.`));
+  for (const [level, msg] of hiddenMarks) notes.append(el("p", (level === "found" ? "Hidden characters: " : "Note: ") + msg));
+  if (!hits.length && !bad.length) {
+    if (final.short) notes.append(el("p", "This text is short. Try a few paragraphs for a more reliable check."));
+    notes.append(el("p", "This doesn't mean a person wrote it, or that it has no watermark. Claude, Gemini, ChatGPT, Copilot, and others use secret keys, so this program can't check for their watermarks."));
+  }
+  for (const p of final.problems) notes.append(el("p", "Skipped " + p, "quiet"));
+  $("pick").replaceChildren(...results.map((r, i) => {
+    const o = el("option", `${r.found ? "Found: " : ""}${r.mark} · ${r.model} · ${made(r)}`); o.value = i; return o; }));
+  document.querySelector("#all summary").textContent = `All ${plural(results.length, "check")}`;
+  document.querySelector("#all tbody").replaceChildren(...results.map(r => {
+    const tr = el("tr");
+    tr.append(el("td", (r.found ? "● " : "") + r.mark), el("td", r.model), el("td", made(r)), el("td", r.tokens, "num"), el("td", odds(r.p), "num"));
+    return tr;
+  }));
+}
+
+async function show(i) {
+  const r = results[i], me = ++asked;
+  $("pick").value = i; $("view").classList.add("loading"); hideTip();
+  try {
+    const d = await (await post("/explain", {text: checked, model: r.model, mark: r.mark, device: r.device})).json();
+    if (me !== asked) return;
+    data = {...d, r}; active = -1;
+    $("how").textContent = HOW[r.scheme] + " " + (r.found
+      ? "Here the words lean toward the key far more than chance allows."
+      : `This check found nothing${i === 0 ? ", though it came closest" : ""}. A mix of blue and red is what chance looks like.`)
+      + (d.scored < d.tokens ? ` ${d.scored.toLocaleString("en-US")} of ${plural(d.tokens, "token")} counted; repeats${r.scheme === "greenlist" && d.scored === 800 ? " and anything past the first 800" : ""} don't.` : "");
+    drawWords(); drawChart(); $("wt").open ? drawTable() : document.querySelector("#wt tbody").replaceChildren();
+  } catch (e) {
+    if (me === asked) $("status").textContent = e instanceof TypeError ? "Can't reach the program. Is it still running?" : e.message;
+  } finally {
+    if (me === asked) $("view").classList.remove("loading");
+  }
+}
+
+function drawWords() {
+  const f = document.createDocumentFragment();
+  spans = data.words.map((w, i) => {
+    f.append(w.before);
+    const s = el("span", w.text, bin(w.z)); s.dataset.i = i; f.append(s);
+    return s;
+  });
+  f.append(data.after);
+  $("words").replaceChildren(f); $("words").scrollTop = 0;
+}
+
+function drawTable() {
+  document.querySelector("#wt tbody").replaceChildren(...data.words.map((w, i) => {
+    const tr = el("tr"); tr.append(el("td", i + 1, "num"), el("td", w.text), el("td", nice(leaning(w.z))), el("td", odds(w.p), "num")); return tr; }));
+}
+
+function drawChart() {
+  const c = $("chart"), W = c.clientWidth, H = 250, L = 78, R = 14, T = 12, B = 40, n = data.words.length;
+  c.replaceChildren(); plot = null;
+  if (!W || !n) return;
+  const need = -Math.log10(bar), top = Math.max(need * 1.6, ...data.words.map(w => strength(w.p))) * 1.06;
+  const x = i => L + (n < 2 ? 0 : i / (n - 1) * (W - L - R)), y = s => H - B - s / top * (H - T - B);
+  let step = [1, 2, 5, 10, 20, 50, 100].find(s => top / s <= 5) || 100;
+  for (let s = 0; s <= top; s += step) {
+    c.append(svg("line", {x1: L, x2: W - R, y1: y(s), y2: y(s), stroke: s ? "var(--grid)" : "var(--axis)"}));
+    c.append(svg("text", {x: L - 8, y: y(s) + 4, "text-anchor": "end"}, s ? `1 in ${s < 4 ? (10 ** s).toLocaleString("en-US") : power(s)}` : "None"));
+  }
+  const ticks = Math.min(5, n - 1);
+  for (let k = 0; k <= ticks; k++) {
+    const i = ticks ? Math.round(k * (n - 1) / ticks) : 0;
+    c.append(svg("text", {x: x(i), y: H - B + 17, "text-anchor": k && k === ticks ? "end" : k ? "middle" : "start"}, (i + 1).toLocaleString("en-US")));
+  }
+  c.append(svg("text", {x: (L + W - R) / 2, y: H - 5, "text-anchor": "middle"}, "Word"));
+  c.append(svg("line", {x1: L, x2: W - R, y1: y(need), y2: y(need), stroke: "var(--ink2)", "stroke-dasharray": "5 4"}));
+  c.append(svg("path", {d: data.words.map((w, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(strength(w.p)).toFixed(1)}`).join(""),
+    fill: "none", stroke: "var(--blue)", "stroke-width": 2, "stroke-linejoin": "round"}));
+  // The line climbs to the right, so the left end above the threshold is the emptiest spot for its label.
+  c.append(svg("text", {x: L + 6, y: y(need) - 6, stroke: "var(--surface)", "stroke-width": 4, "paint-order": "stroke"}, "Needed for a finding"));
+  const line = svg("line", {y1: T, y2: H - B, stroke: "var(--axis)", visibility: "hidden"});
+  const dot = svg("circle", {r: 4.5, fill: "var(--blue)", stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden"});
+  c.append(line, dot);
+  plot = {x, y, line, dot, L, span: W - L - R, n};
+  if (active >= 0) mark(active);
+}
+
+function mark(i) {
+  if (spans[active]) spans[active].classList.remove("on");
+  active = i;
+  spans[i].classList.add("on");
+  if (plot) {
+    const X = plot.x(i);
+    plot.line.setAttribute("x1", X); plot.line.setAttribute("x2", X); plot.line.setAttribute("visibility", "visible");
+    plot.dot.setAttribute("cx", X); plot.dot.setAttribute("cy", plot.y(strength(data.words[i].p))); plot.dot.setAttribute("visibility", "visible");
+  }
+}
+
+function tokenLine(t) {
+  const name = `“${t.text.replace(/\n/g, "↵").trim() || "space"}”`, s = data.r.scheme;
+  if (s === "greenlist") return `${name}: ${t.score ? "green" : "not green"} (${Math.round(data.mean * 100)}% are by chance)`;
+  return `${name}: ${t.score.toFixed(2)} (average by chance ${data.mean.toFixed(2)})`;
+}
+
+function tip(i, X, Y) {
+  mark(i);
+  const w = data.words[i], t = $("tip");
+  t.replaceChildren(el("b", nice(leaning(w.z))), el("div", `Word ${(i + 1).toLocaleString("en-US")}: ${w.text.slice(0, 80)}`, "quiet"));
+  for (const k of w.tokens.slice(0, 8)) t.append(el("div", tokenLine(k)));
+  if (w.tokens.length > 8) t.append(el("div", `and ${w.tokens.length - 8} more tokens`));
+  if (!w.tokens.length) t.append(el("div", "Repeats, the first few words, and text past a check's limit aren't scored."));
+  t.append(el("div", `Chance of a fluke so far: ${odds(w.p)}`));
+  t.hidden = false;
+  const b = t.getBoundingClientRect();
+  t.style.left = Math.max(8, Math.min(X + 12, innerWidth - b.width - 8)) + "px";
+  t.style.top = Math.max(8, Y + 18 + b.height > innerHeight ? Y - b.height - 12 : Y + 18) + "px";
+}
+
+function hideTip() {
+  $("tip").hidden = true;
+  if (spans[active]) spans[active].classList.remove("on");
+  if (plot) { plot.line.setAttribute("visibility", "hidden"); plot.dot.setAttribute("visibility", "hidden"); }
+}
+
+function reveal(i) {        // scrolls the word box only, never the page
+  const box = $("words"), b = box.getBoundingClientRect(), s = spans[i].getBoundingClientRect();
+  if (s.top < b.top || s.bottom > b.bottom) box.scrollTop += s.top - b.top - box.clientHeight / 2;
+}
+
+$("words").addEventListener("pointermove", e => { const i = e.target.dataset.i; if (i != null) tip(+i, e.clientX, e.clientY); else hideTip(); });
+$("words").addEventListener("pointerleave", hideTip);
+$("words").addEventListener("blur", hideTip);
+$("words").addEventListener("keydown", e => {
+  const d = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+  if (!d || !spans.length) return;
+  e.preventDefault();
+  const i = Math.max(0, Math.min(spans.length - 1, active + d));
+  reveal(i);
+  const b = spans[i].getBoundingClientRect();
+  tip(i, b.left, b.bottom - 10);
+});
+$("chart").addEventListener("pointermove", e => {
+  if (!plot) return;
+  const f = (e.clientX - $("chart").getBoundingClientRect().left - plot.L) / plot.span;
+  const i = Math.max(0, Math.min(plot.n - 1, Math.round(f * (plot.n - 1))));
+  reveal(i);
+  tip(i, e.clientX, e.clientY);
+});
+$("chart").addEventListener("pointerleave", hideTip);
+$("wt").addEventListener("toggle", () => { if ($("wt").open && data) drawTable(); });
+addEventListener("resize", () => { if (data) { hideTip(); drawChart(); } });
+$("pick").onchange = () => show(+$("pick").value);
+$("go").onclick = start;
+$("open").onclick = () => $("file").click();
+$("file").onchange = async () => { const f = $("file").files[0]; if (f) $("text").value = await f.text(); $("file").value = ""; };
+$("sample").onchange = async () => {
+  const name = $("sample").value; $("sample").value = "";
+  if (name) $("text").value = await (await fetch("/samples/" + name)).text();
+};
+fetch("/text").then(r => r.text()).then(t => { if (t) { $("text").value = t; start(); } });
+</script>
+</html>

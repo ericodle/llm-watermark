@@ -7,6 +7,7 @@ A small local program: paste text, and it looks for LLM watermarks.
 ./run.sh essay.txt       # check a file
 wl-paste | ./run.sh      # check the clipboard (Wayland)
 ./run.sh -v essay.txt    # show every check
+./run.sh --gui           # see the evidence word by word, in your browser
 ```
 
 The first run installs PyTorch and Transformers into `.venv`, which takes several
@@ -15,6 +16,16 @@ offline. **Your text never leaves your computer.**
 
 Files and the clipboard are more reliable than pasting, because some terminals
 drop invisible characters.
+
+## Word by word
+
+`./run.sh --gui` opens a page served only to your own computer. It colors each word by
+how it scored: blue leans toward the watermark, red leans away. A chart below shows the
+evidence adding up. Load the "Watermarked with a public key" example to see a clear find.
+
+One word proves nothing. In unmarked text about as many words lean each way, so
+what matters is the total. When nothing is found, the page shows the check that came closest,
+which is still just chance.
 
 ## What it can and can't find
 
@@ -77,9 +88,10 @@ Without one it can only check for text made on a CPU, which is rare.
 ## Files
 
 - `check.py`: the command-line program
+- `gui.py`, `gui.html`: the graphical version
 - `hidden.py`: hidden characters
 - `keyed.py`: watermarks with known keys
-- `tests/test_check.py`: fast tests, `.venv/bin/python -m unittest discover tests`
+- `tests/test_check.py`, `tests/test_gui.py`: fast tests, `.venv/bin/python -m unittest discover tests`
 - `tests/accuracy.py`: watermarks real model output, then tries to detect it
 
 ## License
